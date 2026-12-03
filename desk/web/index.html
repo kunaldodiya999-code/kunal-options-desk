@@ -47,6 +47,7 @@
       <label><input type="checkbox" data-t="prof_dex"> Delta profile</label>
       <label><input type="checkbox" data-t="prof_gex"> GEX profile</label>
       <label><input type="checkbox" data-t="cpcharts" checked> Call and put charts</label>
+      <label><input type="checkbox" data-t="book" checked> Order book &amp; traded volume</label>
       <label><input type="checkbox" data-t="opt_vp" checked> Call / put: volume profile</label>
       <label><input type="checkbox" data-t="opt_dp" checked> Call / put: delta profile</label>
       <label><input type="checkbox" data-t="strip" checked> Bull / bear strip</label>
@@ -86,6 +87,24 @@
       <div class="mini"><div class="legend" id="peleg"></div><div class="optwrap"><div id="pechart" class="chart"></div><canvas id="peprof" class="optprof"></canvas></div></div></div>
     <p class="muted small">Sky blue = volume profile of today (bright part = the 70% value area, with VAH / POC / VAL). Green / red
       bars beside it = delta profile (bull minus bear volume at each price, estimated from candle closes). Blue line = the option's VWAP.</p>
+  </section>
+
+  <section class="card" id="bookcard">
+    <div class="head"><b>ORDER BOOK (OPEN ORDERS) AND TRADED VOLUME (EXECUTED)</b><span class="sp"></span>Instrument
+      <select id="booksel"><option value="FUT">Near future</option><option value="NEXT">Next future</option>
+        <option value="CE">ATM call</option><option value="PE">ATM put</option></select></div>
+    <div class="two">
+      <div><div class="legend" id="bookmeta">Waiting for the order book...</div>
+        <div class="bookwrap" id="bookwrap"><table id="booktable" class="ladder"></table></div></div>
+      <div><div class="legend" id="tapemeta">Waiting for trades...</div>
+        <div class="bookwrap" id="tapewrap"><table id="tapetable" class="ladder"></table></div></div>
+    </div>
+    <p class="muted small"><b>Left = open orders</b> waiting in the book right now: up to 50 prices a side from FYERS (5 if 50
+      is not available), with lots and the number of orders. Bold rows = at least 3x the average size (walls). Orders
+      can be pulled at any moment. <b>Right = executed orders today</b> at each price: green = bought at the offer
+      (aggressive buyers), red = sold at the bid (aggressive sellers); yellow = most traded price (POC), shaded = 70%
+      value area. Built from the live trades while the desk runs. The index itself has no order book: the near future
+      is shown.</p>
   </section>
 
   <section class="card" id="optcard">

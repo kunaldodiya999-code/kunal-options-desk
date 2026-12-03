@@ -26,7 +26,7 @@
     cb.onchange = () => { toggles[cb.dataset.t] = cb.checked; store.set("toggles", toggles); applyToggles(); };
   });
   const T = k => { const el = document.querySelector(`[data-t="${k}"]`); return el ? el.checked : false; };
-  const view = Object.assign({ index: "NIFTY", tf: 5, instrument: "INDEX", each_side: 8, ema1: 9, ema2: 21, strike: null },
+  const view = Object.assign({ index: "NIFTY", tf: 5, instrument: "INDEX", each_side: 8, ema1: 9, ema2: 21, strike: null, book: "FUT" },
     store.get("view2", {}));
   $("index").value = view.index; $("tf").value = String(view.tf); $("instrument").value = view.instrument;
   $("each").value = String(view.each_side); $("s_ema1").value = view.ema1; $("s_ema2").value = view.ema2;
@@ -641,6 +641,7 @@
 
   function applyToggles(noRender) {
     $("cpcard").style.display = T("cpcharts") ? "" : "none";
+    $("bookcard").style.display = T("book") ? "" : "none";
     $("trapcard").style.display = T("trapped") && prefs.opt ? "" : "none";
     $("mathcard").style.display = T("maths") && prefs.opt ? "" : "none";
     $("hedgecard").style.display = T("hedging") && prefs.opt ? "" : "none";
@@ -648,6 +649,64 @@
     $("striprow").style.display = T("strip") ? "" : "none";
     if (!noRender && B) renderBars(B);
     else { drawProfile(); }
+  }
+
+  // ------------------------------------------------------------------ order book (open) and traded volume (executed)
+  let lastBookDraw = 0, bookTimer = null, pendingBook = null, bookSym = null, lastTape = null;
+  function renderBook(m) {
+    pendingBook = m;
+    if (m.symbol !== bookSym && !m.tape) lastTape = null;
+    if (m.tape) lastTape = m.tape;
+    const wait = 300 - (Date.now() - lastBookDraw);
+    if (wait > 0) { if (!bookTimer) bookTimer = setTimeout(() => { bookTimer = null; renderBook(pendingBook); }, wait); return; }
+    lastBookDraw = Date.now();
+    if (!T("book")) return;
+    const lot = (A && A.lot) || 1, L = q => lk(q / lot), first = bookSym !== m.symbol;
+    bookSym = m.symbol;
+    const b = m.book;
+    if (b && (b.bids.length || b.asks.length)) {
+      const all = b.bids.map(x => x[1]).concat(b.asks.map(x => x[1])), max = Math.max(...all, 1), avg = all.reduce((a, c) => a + c, 0) / all.length;
+      const bestBid = b.bids.length ? b.bids[0][0] : null, bestAsk = b.asks.length ? b.asks[0][0] : null;
+      const tb = b.tbq || b.bids.reduce((a, x) => a + x[1], 0), ts = b.tsq || b.asks.reduce((a, x) => a + x[1], 0);
+      const pct = Math.round(tb / ((tb + ts) || 1) * 100);
+      $("bookmeta").innerHTML = `<b>${esc(m.symbol)}</b> · ${esc(b.source)} · ${b.bids.length} bids / ${b.asks.length} asks · spread ${bestBid && bestAsk ? fmt(bestAsk - bestBid) : "-"}` +
+        `<div class="ratio"><b class="bb" style="width:${pct}%"></b><b class="ss" style="width:${100 - pct}%"></b></div>` +
+        `<span class="g">Total buy orders ${L(tb)} lots (${pct}%)</span> · <span class="r">total sell orders ${L(ts)} lots (${100 - pct}%)</span> · lot ${lot}`;
+      const row = (side, x) => {
+        const w = Math.round(x[1] / max * 100), wall = x[1] >= 3 * avg ? "wall" : "";
+        const bar = (cls, col) => `<td class="bar ${cls}" title="${fmt(x[1], 0)} qty"><i style="width:${w}%;background:${col}"></i><span>${L(x[1])}</span></td>`;
+        return side === "ask"
+          ? `<tr class="${wall}"><td></td><td class="bar l"></td><td class="px">${fmt(x[0])}</td>${bar("r", "rgba(242,54,69,.40)")}<td>${x[2] || ""}</td></tr>`
+          : `<tr class="${wall}"><td>${x[2] || ""}</td>${bar("l", "rgba(8,153,129,.40)")}<td class="px">${fmt(x[0])}</td><td class="bar r"></td><td></td></tr>`;
+      };
+      $("booktable").innerHTML = `<tr><th>Orders</th><th>Bid lots</th><th>Price</th><th>Ask lots</th><th>Orders</th></tr>` +
+        b.asks.slice().reverse().map(x => row("ask", x)).join("") +
+        `<tr class="spread" id="spreadrow"><td colspan="5">spread ${bestBid && bestAsk ? fmt(bestAsk - bestBid) : "-"} · last update ${new Date(b.ts * 1000).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })}</td></tr>` +
+        b.bids.map(x => row("bid", x)).join("");
+      if (first) { const sr = $("spreadrow"), w = $("bookwrap"); if (sr) w.scrollTop = sr.offsetTop - w.clientHeight / 2; }
+    } else {
+      $("bookmeta").innerHTML = `<b>${esc(m.symbol)}</b> · waiting for FYERS depth (only during market hours)`;
+      $("booktable").innerHTML = "";
+    }
+    const t = lastTape;
+    if (t && t.rows.length) {
+      const max = Math.max(...t.rows.map(r => Math.max(r.buy, r.sell)), 1);
+      const mid = b && b.bids.length && b.asks.length ? (b.bids[0][0] + b.asks[0][0]) / 2 : null;
+      $("tapemeta").innerHTML = `<b>Traded today</b> · <span class="g">bought at the offer ${L(t.buy)} lots</span> · <span class="r">sold at the bid ${L(t.sell)} lots</span> · ` +
+        `delta <b class="${t.delta >= 0 ? "pos" : "neg"}">${t.delta >= 0 ? "+" : ""}${L(t.delta)}</b><br>POC ${fmt(t.poc)} · VAH ${fmt(t.vah)} · VAL ${fmt(t.val)} · rows of ${fmt(t.step)}`;
+      $("tapetable").innerHTML = `<tr><th>Delta</th><th>Sold (bid)</th><th>Price</th><th>Bought (offer)</th></tr>` + t.rows.map(r => {
+        const now = mid !== null && mid >= r.price && mid < r.price + t.step;
+        const cls = [r.poc ? "poc" : "", r.va ? "va" : "", now ? "now" : ""].join(" ");
+        return `<tr class="${cls}"><td class="${r.delta >= 0 ? "pos" : "neg"}">${r.buy + r.sell ? (r.delta >= 0 ? "+" : "") + L(r.delta) : ""}</td>` +
+          `<td class="bar l"><i style="width:${Math.round(r.sell / max * 100)}%;background:rgba(242,54,69,.40)"></i><span>${r.sell ? L(r.sell) : ""}</span></td>` +
+          `<td class="px">${fmt(r.price)}</td>` +
+          `<td class="bar r"><i style="width:${Math.round(r.buy / max * 100)}%;background:rgba(8,153,129,.40)"></i><span>${r.buy ? L(r.buy) : ""}</span></td></tr>`;
+      }).join("");
+      if (first) { const p = document.querySelector("#tapetable tr.poc"), w = $("tapewrap"); if (p) w.scrollTop = p.offsetTop - w.clientHeight / 2; }
+    } else if (first) {
+      $("tapemeta").innerHTML = "<b>Traded today</b> · waiting for trades (built while the desk runs)";
+      $("tapetable").innerHTML = "";
+    }
   }
 
   function onBig(t) {
@@ -692,6 +751,7 @@
       if (m.type === "tick") onTick(m);
       else if (m.type === "bars") { if (m.index === view.index) renderBars(m); }
       else if (m.type === "bigtrade") onBig(m);
+      else if (m.type === "book") { if (m.index === view.index) renderBook(m); }
       else if (m.type === "analytics") { if (m.index === view.index) { renderAnalytics(m); $("status").textContent = "live · FYERS"; } }
       else if (m.type === "login") login(m);
       else if (m.type === "status") { $("status").textContent = m.status; $("status").classList.toggle("warn", /limit|problem/i.test(m.status)); }
@@ -713,6 +773,8 @@
 
   // ------------------------------------------------------------------ controls
   $("index").onchange = () => { view.index = $("index").value; view.strike = null; renderBars.fitted = false; sendView(); };
+  $("booksel").value = view.book || "FUT";
+  $("booksel").onchange = () => { view.book = $("booksel").value; bookSym = null; sendView(); };
   $("ctype").value = prefs.ctype || "candles";
   $("ctype").onchange = () => { prefs.ctype = $("ctype").value; store.set("prefs", prefs); if (B) renderBars(B); };
   $("tf").onchange = () => { view.tf = Number($("tf").value); renderBars.fitted = false; sendView(); };

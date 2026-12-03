@@ -23,10 +23,13 @@ def market_open(now: Optional[datetime] = None) -> bool:
 class Feed:
     def __init__(self, *, client_id: str, token: str, client, on_quote: Callable[[str, dict], Any],
                  on_order: Optional[Callable[[dict], Any]] = None, log: Callable[[str], Any] = print,
-                 log_path: str = "", can_rest: Callable[[], bool] = lambda: True) -> None:
+                 log_path: str = "", can_rest: Callable[[], bool] = lambda: True,
+                 on_depth: Optional[Callable[[dict], Any]] = None) -> None:
         self.client_id, self.token, self.client = client_id, token, client
         self.on_quote_cb, self.on_order_cb, self.log, self.log_path = on_quote, on_order, log, log_path
         self.can_rest = can_rest
+        self.on_depth = on_depth
+        self.depth_symbols: set[str] = set()
         self.symbols: set[str] = set()
         self.last_tick: dict[str, float] = {}
         self.ws = None
@@ -69,6 +72,10 @@ class Feed:
         self.log(f"FYERS price websocket closed: {msg}")
 
     def _on_message(self, msg: Any) -> None:
+        if isinstance(msg, dict) and msg.get("symbol") and "bid_price1" in msg and self.on_depth:
+            from desk.depth import book_from_depth5
+            self.on_depth(book_from_depth5(msg["symbol"], msg))       # 5-level depth (fallback)
+            return
         if not isinstance(msg, dict) or "ltp" not in msg or not msg.get("symbol"):
             return
         sym = msg["symbol"]
@@ -96,6 +103,17 @@ class Feed:
             self.on_order_cb(msg["orders"])
 
     # ------------------------------------------------------------------ symbols
+    def subscribe_depth(self, symbols: Iterable[str]) -> None:
+        """5-level order book through this websocket (used when FYERS' 50-level feed is not available)."""
+        new = [s for s in symbols if s and s not in self.depth_symbols]
+        if not new or self.ws is None or not self.connected:
+            return
+        try:
+            self.ws.subscribe(symbols=new, data_type="DepthUpdate")
+            self.depth_symbols.update(new)
+        except Exception as exc:
+            self.log(f"5-level depth subscribe failed ({exc})")
+
     def subscribe(self, symbols: Iterable[str]) -> None:
         new = []
         with self._lock:

@@ -81,5 +81,6 @@ def test_chart_falls_back_to_the_index_when_the_future_has_no_candles(tmp_path):
     clock = DemoClock(speed=0)
     svc = DeskService(folder=tmp_path, client=NoFuture(clock), master_loader=demo_master(clock), start_feed=False,
                       clock=clock, port=8897)
-    bars, ana = svc.handle({"op": "view", "index": "NIFTY", "instrument": "FUT"})
+    out = svc.handle({"op": "view", "index": "NIFTY", "instrument": "FUT"})
+    bars = next(o for o in out if o["type"] == "bars")
     assert bars["type"] == "bars" and bars["bars"] and bars["symbol"] == "NSE:NIFTY50-INDEX"

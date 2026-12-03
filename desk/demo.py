@@ -87,6 +87,27 @@ class DemoFyers:
         years = max(60.0, exp.timestamp() - ts) / (365 * 86400)
         return round(price(fwd, k, years, 0.13, call), 2)
 
+    def fake_book(self, symbol: str) -> tuple[dict, dict]:
+        """Pretend 50-level order book and one pretend trade (demo only, NOT real)."""
+        now = self.clock()
+        px = self._px(int(now.timestamp()))
+        if symbol.endswith("CE") or symbol.endswith("PE"):
+            px = self._opt(px, float(symbol[-7:-2]), symbol.endswith("CE"), int(now.timestamp()))
+        tick = 0.05
+        mid = round(px / tick) * tick
+        rnd = random.Random(int(now.timestamp()) // 2)
+        bids = [(round(mid - tick * (i + 1), 2), float(65 * rnd.randint(1, 40) * (8 if i in (7, 23) else 1)),
+                 rnd.randint(1, 30)) for i in range(50)]
+        asks = [(round(mid + tick * (i + 1), 2), float(65 * rnd.randint(1, 40) * (8 if i in (11, 31) else 1)),
+                 rnd.randint(1, 30)) for i in range(50)]
+        self._vol = getattr(self, "_vol", 0.0) + 65 * rnd.randint(1, 20)
+        side = rnd.random()
+        ltp = asks[0][0] if side > 0.5 else bids[0][0]
+        book = {"symbol": symbol, "bids": bids, "asks": asks, "tbq": sum(b[1] for b in bids) * 7,
+                "tsq": sum(a[1] for a in asks) * 7, "source": "DEMO 50-level (pretend)", "ts": now.timestamp()}
+        trade = {"ltp": ltp, "vol": self._vol, "bid": bids[0][0], "ask": asks[0][0]}
+        return book, trade
+
     def daily_oi(self, symbol: str, start: date, end: date) -> list:
         """Pretend OI at each day's close: 60% of today's level a week ago (quantity, like FYERS)."""
         k = float(symbol[-7:-2])

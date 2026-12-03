@@ -39,6 +39,7 @@ def login_problem(exc: Exception) -> bool:
     text = str(exc).lower()
     return any(w in text for w in LOGIN_WORDS)
 from desk.bigtrades import BigTrades
+from desk.depth import DepthFeed, Tape, rebuild_tape
 from desk.smc import smc
 from desk.ticks import TickRecorder
 
@@ -66,6 +67,7 @@ class View:
     ema1: int = 9
     ema2: int = 21
     strike: Optional[float] = None   # None = ATM (follows the price)
+    book: str = "FUT"                # order book / traded volume of: FUT (near future), NEXT, CE, PE (ATM)
 
 
 @dataclass
@@ -108,6 +110,11 @@ class DeskService:
         self._last_rest = 0.0
         self.limited = False
         self.last_ltp: dict[str, float] = {}
+        self.depth = None
+        self.books: dict[str, dict] = {}
+        self.tapes: dict[str, Tape] = {}
+        self._book_dirty = False
+        self._next_tape = 0.0
         self.view = View()
         self.markets: dict[str, Market] = {}
         self.lock = threading.RLock()
@@ -140,8 +147,12 @@ class DeskService:
             from desk.feed import Feed
             self.feed = Feed(client_id=client_id, token=token, client=self.client, on_quote=self._on_tick,
                              log=self.note, log_path=str(self.folder / "logs"),
-                             can_rest=lambda: not self.limited and Budget.left() > 1000)
+                             can_rest=lambda: not self.limited and Budget.left() > 1000, on_depth=self._on_book)
             self.feed.start()
+            self.depth = DepthFeed(client_id=client_id, token=token, on_book=self._on_book,
+                                   fallback=lambda syms: self.feed.subscribe_depth(syms), log=self.note,
+                                   log_path=str(self.folder / "logs"))
+            self.depth.start()
         self.status = "connected"
         self.note("FYERS connected")
 
@@ -482,8 +493,45 @@ class DeskService:
         return [dict(t, y=t["spot"]) for t in self.big.today({m.future}) if t.get("spot")]
 
     # ------------------------------------------------------------------ live ticks
+    # ------------------------------------------------------------------ order book (open) and traded volume (executed)
+    def book_symbol(self) -> Optional[str]:
+        m = self.markets.get(self.view.index)
+        if not m:
+            return None
+        if self.view.book == "NEXT":
+            return m.next_future or m.future
+        if self.view.book in ("CE", "PE"):
+            ce, pe = self.atm_symbols(self.view.index)
+            return ce if self.view.book == "CE" else pe
+        return m.future
+
+    def tape(self, symbol: str) -> Tape:
+        if symbol not in self.tapes:
+            self.tapes[symbol] = rebuild_tape(self.ticks.path(symbol, datetime.now(IST)))
+        return self.tapes[symbol]
+
+    def _on_book(self, book: dict) -> None:
+        self.books[book["symbol"]] = book
+        if book["symbol"] == self.book_symbol():
+            self._book_dirty = True
+
+    def book_payload(self, with_tape: bool) -> Optional[dict]:
+        sym = self.book_symbol()
+        if not sym:
+            return None
+        out = {"type": "book", "index": self.view.index, "symbol": sym, "which": self.view.book,
+               "book": self.books.get(sym)}
+        if with_tape:
+            out["tape"] = self.tape(sym).ladder()
+        return out
+
     def _on_tick(self, symbol: str, q: dict) -> None:
         self.ticks.add(symbol, q)
+        if symbol == self.book_symbol() or symbol in self.tapes:
+            try:
+                self.tape(symbol).add(q)
+            except Exception:
+                pass
         try:
             self._live_candle(symbol, q)
         except Exception:
@@ -528,7 +576,7 @@ class DeskService:
                 return [{"type": "result", "op": "authorize", "ok": False, "msg": f"Login failed: {exc}"}]
         if op == "view":
             with self.lock:
-                for k in ("index", "instrument", "tf", "each_side", "ema1", "ema2", "strike"):
+                for k in ("index", "instrument", "tf", "each_side", "ema1", "ema2", "strike", "book"):
                     if k in msg:
                         setattr(self.view, k, msg[k])
                 if self.client is None:
@@ -566,6 +614,12 @@ class DeskService:
                     self.status = "problem: " + problems[0]
                     out.append({"type": "status", "status": self.status_text()})
                 self._subscribe()
+                try:
+                    payload = self.book_payload(True)
+                    if payload:
+                        out.append(payload)
+                except Exception:
+                    pass
                 return out
         return [{"type": "result", "op": op, "ok": False, "msg": "unknown command"}]
 
@@ -586,12 +640,38 @@ class DeskService:
         syms = [INDEXES[self.view.index].spot] + ([m.future] if m and m.future else []) + \
                ([m.next_future] if m and m.next_future else []) + \
                [s for s in self.atm_symbols(self.view.index) if s]
-        self.feed.subscribe(syms)
+        book = self.book_symbol()
+        self.feed.subscribe(syms + ([book] if book and book not in syms else []))
+        if self.depth and book:
+            self.depth.watch([book])
+
+    def _push_book(self) -> None:
+        demo = getattr(self.client, "fake_book", None)
+        sym = self.book_symbol()
+        if demo and sym:                                  # pretend market: a made-up book and trades
+            book, trade = demo(sym)
+            self.books[sym] = book
+            if trade:
+                self.tape(sym).add(trade)
+            self._book_dirty = True
+        mono = _time.monotonic()
+        with_tape = mono >= self._next_tape
+        if self._book_dirty or with_tape:
+            payload = self.book_payload(with_tape)
+            if payload:
+                self.broadcast(payload)
+            self._book_dirty = False
+            if with_tape:
+                self._next_tape = mono + 2.0
 
     def tick_loop(self) -> None:
         last_chain = 0.0
         while True:
             _time.sleep(0.5)
+            try:
+                self._push_book()
+            except Exception:
+                pass
             try:
                 self.ticks.flush()
                 if self.client is None:

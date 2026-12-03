@@ -45,6 +45,12 @@
   is down; at the limit the page keeps working on saved data + live prices (status turns red). Arbitrage history
   stops at 3,500/run and keeps RESERVE 1,000; the live scanner paces itself to ~1,500/day. Never design a loop that
   calls FYERS REST every few seconds.
+- ORDER BOOK + TRADED VOLUME (owner 4 Dec 2026): card "Order book (open orders) and traded volume (executed)".
+  desk/depth.py: DepthFeed = FYERS TBT websocket (fyers_apiv3 FyersTbtSocket, 50 levels a side: price, qty, orders,
+  tbq/tsq; subscribe channel "1" + switchChannel), falls back to the data websocket "DepthUpdate" (5 levels) when no
+  50-level data in 20 s (BSE etc.). Tape = executed volume per price from live ticks (day volume rise; buy at/above
+  previous ask, sell at/below bid, tick rule between), rebuilt from data/ticks on restart. Instrument: near / next
+  future (index has no book) or ATM CE / PE (view.book). Websockets do not use the 5,000/day REST budget.
 - OPTION ARBITRAGE (owner 26 Nov 2026): docs/OPTION_ARBITRAGE.md, package arbitrage/ (core, costs, universe, history,
   report, live), arb_history.py + arbitrage_history.bat (1 year, resumable cache data/arbitrage/cache.sqlite, newest
   first, stops at 90k FYERS calls), arb_live.py + arbitrage_live.bat (market hours, option ASK vs future bid/ask).

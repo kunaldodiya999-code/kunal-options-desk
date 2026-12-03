@@ -96,3 +96,19 @@ html.dark .hovercard { background:rgba(19,23,34,.38); border-color:rgba(255,255,
 #levels .lvl span.stake { display:block; color:var(--amber); }
 #flow { position:relative; }
 #status { max-width:520px; font-size:12px; line-height:1.3; } #status.warn { color:var(--red); font-weight:600; }
+.bookwrap { max-height:460px; overflow-y:auto; border:1px solid var(--line); border-radius:6px; }
+table.ladder { width:100%; font-size:11.5px; font-variant-numeric:tabular-nums; }
+table.ladder th { position:sticky; top:0; background:var(--card); color:var(--muted); font-weight:500; padding:3px 6px; z-index:1; }
+table.ladder td { padding:1px 6px; border-bottom:1px solid var(--grid); text-align:right; white-space:nowrap; }
+table.ladder td.px { text-align:center; font-weight:600; background:var(--hover); }
+table.ladder td.bar { position:relative; width:32%; }
+table.ladder td.bar i { position:absolute; top:2px; bottom:2px; border-radius:2px; }
+table.ladder td.bar.l i { right:0; } table.ladder td.bar.r i { left:0; }
+table.ladder td.bar span { position:relative; }
+table.ladder td.bar.r { text-align:left; }
+table.ladder tr.wall td { font-weight:700; }
+table.ladder tr.spread td { background:rgba(255,193,7,.14); color:var(--muted); text-align:center; font-size:11px; }
+table.ladder tr.poc td { background:rgba(255,235,59,.18); } table.ladder tr.va td.px { background:rgba(135,206,235,.18); }
+table.ladder tr.now td.px { outline:2px solid var(--blue); outline-offset:-2px; }
+.ratio { display:flex; height:8px; border-radius:4px; overflow:hidden; margin:4px 0; }
+.ratio b { display:block; } .ratio .bb { background:var(--green); } .ratio .ss { background:var(--red); }
