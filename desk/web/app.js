@@ -210,9 +210,20 @@
     setOpt(OPT.ce, d.options.ce); setOpt(OPT.pe, d.options.pe);
     if (!renderBars.fitted || renderBars.key !== d.symbol + d.tf) {
       renderBars.fitted = true; renderBars.key = d.symbol + d.tf;
-      main.timeScale().setVisibleLogicalRange({ from: Math.max(0, d.bars.length - 120), to: d.bars.length + 8 });
+      main.timeScale().setVisibleLogicalRange({ from: Math.max(0, d.bars.length - 120), to: d.bars.length + rightRoom() });
       ceC.timeScale().fitContent(); peC.timeScale().fitContent();
     }
+    const fu = d.futures;
+    if (fu) {
+      const near = fu.near || {}, next = fu.next || {}, soon = near.days_left !== null && near.days_left <= 7;
+      const o = q => document.querySelector(`#instrument option[value="${q}"]`);
+      o("FUT").textContent = `Near future${near.month ? " (" + near.month + ")" : ""}${soon ? ` · expires in ${near.days_left} d` : ""}`;
+      o("NEXT").textContent = `Next future${next.month ? " (" + next.month + ")" : ""}${soon ? " · roll to this one" : ""}`;
+      const bo = q => document.querySelector(`#booksel option[value="${q}"]`);
+      bo("FUT").textContent = `Near future${near.month ? " (" + near.month + ")" : ""}`;
+      bo("NEXT").textContent = `Next future${next.month ? " (" + next.month + ")" : ""}`;
+    }
+    if (d.big_fut_qty && document.activeElement !== $("s_bigqty")) $("s_bigqty").value = d.big_fut_qty;
     legend(); flowLegend(); priceLines(); marks(); drawStrip(); drawProfile();
   }
 
@@ -386,6 +397,41 @@
         }
       }
     }
+    // order book (open orders) and traded today (executed) on the chart, at their prices
+    const bk = pendingBook, tp = lastTape;
+    if ((T("book_chart") || T("tape_chart")) && bk && !/(CE|PE)$/.test(bk.symbol || "")) {
+      const futLine = bk.which === "NEXT" ? B.next : B.near;
+      const futNow = futLine && futLine.line && futLine.line.length ? futLine.line[futLine.line.length - 1][1] : null;
+      const chartNow = B.bars.length ? B.bars[B.bars.length - 1].c : null;
+      const basis = B.instrument === "INDEX" && futNow && chartNow ? futNow - chartNow : 0;   // spot chart: move to the index scale
+      const lastXb = B.bars.length ? (X(B.bars[B.bars.length - 1].t) ?? right * 0.6) : right * 0.6;
+      let x0 = lastXb + 24;
+      ctx.font = "10px sans-serif";
+      if (T("book_chart") && bk.book && (bk.book.bids.length || bk.book.asks.length)) {
+        const w = 90, all = bk.book.bids.concat(bk.book.asks), max = Math.max(...all.map(x => x[1]), 1);
+        const avg = all.reduce((a, x) => a + x[1], 0) / all.length;
+        ctx.fillStyle = "rgba(149,152,161,.9)"; ctx.fillText("Order book", x0, 12);
+        for (const [side, list] of [["bid", bk.book.bids], ["ask", bk.book.asks]]) for (const x of list) {
+          const y = Y(x[0] - basis); if (y === null) continue;
+          const len = Math.max(2, x[1] / max * w), wall = x[1] >= 3 * avg;
+          ctx.fillStyle = side === "bid" ? `rgba(8,153,129,${wall ? .85 : .5})` : `rgba(242,54,69,${wall ? .85 : .5})`;
+          ctx.fillRect(x0, y - 1.5, len, 3);
+        }
+        x0 += w + 20;
+      }
+      if (T("tape_chart") && tp && tp.rows && tp.rows.length) {
+        const half = 60, max = Math.max(...tp.rows.map(r => Math.max(r.buy, r.sell)), 1), xc = x0 + half;
+        ctx.fillStyle = "rgba(149,152,161,.9)"; ctx.fillText("Traded today", x0 + 18, 12);
+        for (const r of tp.rows) {
+          const y1 = Y(r.price + tp.step - basis), y2 = Y(r.price - basis);
+          if (y1 === null || y2 === null) continue;
+          const top = Math.min(y1, y2) + .5, hgt = Math.max(1, Math.abs(y2 - y1) - 1);
+          ctx.fillStyle = "rgba(242,54,69,.45)"; ctx.fillRect(xc - r.sell / max * half, top, r.sell / max * half, hgt);
+          ctx.fillStyle = "rgba(8,153,129,.45)"; ctx.fillRect(xc, top, r.buy / max * half, hgt);
+          if (r.poc) { ctx.strokeStyle = "rgba(255,235,59,.9)"; ctx.strokeRect(xc - half, top, half * 2, hgt); }
+        }
+      }
+    }
     if (T("big")) for (const t of B.big || []) {     // big trades: circle size grows with the rupee value
       const x = X(bucket(t.ts, B.tf) - SHIFT), y = Y(t.y);
       if (x === null || y === null) continue;
@@ -513,6 +559,7 @@
     priceLines(); marks(); drawProfile(); applyToggles(true);
   }
   function renderPricing(q) {
+    if (!$("pricing")) return;                      // owner 4 Dec: box removed from the page
     if (!q.ready) { $("pricing").innerHTML = `<span class="muted">Waiting for prices${q.error ? " (" + esc(q.error) + ")" : ""}.</span>`; return; }
     const tone = q.bias === "CALL SIDE" ? "pos" : q.bias === "PUT SIDE" ? "neg" : "muted";
     const dear = q.dear === "calls" ? `<b class="neg">Calls are expensive</b>, puts cheap` : q.dear === "puts" ?
@@ -639,7 +686,14 @@
   $("hedgechart").addEventListener("mouseleave", () => { $("hedgetip").style.display = "none"; });
   new ResizeObserver(() => drawHedge()).observe($("hedgechart"));
 
+  // room on the right of the last candle for the order book / traded-today ladders (owner 4 Dec)
+  const rightRoom = () => (T("book_chart") || T("tape_chart")) ? 45 : 8;
   function applyToggles(noRender) {
+    const room = rightRoom();
+    if (main.timeScale().options().rightOffset !== room) {
+      main.timeScale().applyOptions({ rightOffset: room });
+      if (B) main.timeScale().scrollToRealTime();
+    }
     $("cpcard").style.display = T("cpcharts") ? "" : "none";
     $("bookcard").style.display = T("book") ? "" : "none";
     $("trapcard").style.display = T("trapped") && prefs.opt ? "" : "none";
@@ -660,6 +714,7 @@
     const wait = 300 - (Date.now() - lastBookDraw);
     if (wait > 0) { if (!bookTimer) bookTimer = setTimeout(() => { bookTimer = null; renderBook(pendingBook); }, wait); return; }
     lastBookDraw = Date.now();
+    if (T("book_chart") || T("tape_chart")) drawProfile();
     if (!T("book")) return;
     const lot = (A && A.lot) || 1, L = q => lk(q / lot), first = bookSym !== m.symbol;
     bookSym = m.symbol;
@@ -773,6 +828,7 @@
 
   // ------------------------------------------------------------------ controls
   $("index").onchange = () => { view.index = $("index").value; view.strike = null; renderBars.fitted = false; sendView(); };
+  $("s_bigqty").onchange = () => { const v = Math.round(Number($("s_bigqty").value)); if (v > 0) send({ op: "settings", big_fut_qty: { [view.index]: v } }); };
   $("booksel").value = view.book || "FUT";
   $("booksel").onchange = () => { view.book = $("booksel").value; bookSym = null; sendView(); };
   $("ctype").value = prefs.ctype || "candles";

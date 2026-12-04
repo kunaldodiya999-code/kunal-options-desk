@@ -45,6 +45,8 @@ from desk.ticks import TickRecorder
 
 WEB = Path(__file__).resolve().parent / "web"
 LIB = Path(__file__).resolve().parents[1] / "static" / "lightweight-charts" / "lightweight-charts.standalone.production.js"
+# owner 4 Dec 2026: big trades on FUTURES only from this many units (NIFTY 650 = 10 lots, SENSEX 600 = 30 lots)
+BIG_FUT_QTY = {"NIFTY": 650, "SENSEX": 600, "BANKNIFTY": 300}
 CHAIN_EVERY = 60.0          # FYERS allows only 5,000 calls a day (26 Nov 2026): the chain once a minute
 BARS_REST_EVERY = 900.0     # candles come from the live price feed; FYERS history only every 15 minutes to correct
 CHAIN_STRIKES = 20
@@ -110,6 +112,8 @@ class DeskService:
         self._last_rest = 0.0
         self.limited = False
         self.last_ltp: dict[str, float] = {}
+        self.totals: dict[str, tuple] = {}                 # symbol -> (total buy qty, total sell qty) from FYERS
+        self.settings = self._load_settings()
         self.depth = None
         self.books: dict[str, dict] = {}
         self.tapes: dict[str, Tape] = {}
@@ -480,17 +484,56 @@ class DeskService:
                                "bull": r["bull"], "bear": r["bear"]} for r in flow["rows"]],
                 "divergences": divergences(bars, flow["rows"]),
                 "levels": day_levels(mins, today), "bull_day": bull_day, "bear_day": bear_day, "options": opt,
-                "smc": smc(bars), "vp_day": day_profile(mins, today),
+                "smc": smc(bars), "vp_day": day_profile(mins, today), "futures": self.futures_info(m),
+                "big_fut_qty": self.settings["big_fut_qty"].get(index),
                 "big": self._big_for_chart(m, sym, use_fut),
                 "near": {"symbol": m.future, "line": line_of(m.fut_min)},
                 "next": {"symbol": m.next_future, "line": line_of(m.nxt_min)}}
+
+    # ------------------------------------------------------------------ owner settings kept on the PC
+    def _settings_path(self) -> Path:
+        return self.folder / "settings.json"
+
+    def _load_settings(self) -> dict:
+        out = {"big_fut_qty": dict(BIG_FUT_QTY)}
+        try:
+            saved = json.loads(self._settings_path().read_text(encoding="utf-8"))
+            out["big_fut_qty"].update({k: int(v) for k, v in saved.get("big_fut_qty", {}).items()})
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return out
+
+    def save_settings(self, changes: dict) -> None:
+        for k, v in (changes.get("big_fut_qty") or {}).items():
+            if k in INDEXES and int(v) > 0:
+                self.settings["big_fut_qty"][k] = int(v)
+        self._settings_path().parent.mkdir(parents=True, exist_ok=True)
+        self._settings_path().write_text(json.dumps(self.settings), encoding="utf-8")
+
+    def big_enough(self, t: dict) -> bool:
+        """Futures: at least the owner's quantity for that index; options: Rs 50 lakh (the recording threshold)."""
+        sym = t.get("symbol", "")
+        if not sym.endswith("FUT"):
+            return True
+        name = sym.split(":")[-1]
+        index = next((k for k in sorted(INDEXES, key=len, reverse=True) if name.startswith(k)), None)
+        return t.get("qty", 0) >= self.settings["big_fut_qty"].get(index, 0)
 
     def _big_for_chart(self, m: Market, sym: str, use_fut: bool) -> list[dict]:
         """Big trades to draw on the main chart: the future's own (on a future chart, at the trade price), or the near
         future's placed at the index price of that moment (on the spot chart)."""
         if use_fut:
-            return [dict(t, y=t["price"]) for t in self.big.today({sym})]
-        return [dict(t, y=t["spot"]) for t in self.big.today({m.future}) if t.get("spot")]
+            return [dict(t, y=t["price"]) for t in self.big.today({sym}) if self.big_enough(t)]
+        return [dict(t, y=t["spot"]) for t in self.big.today({m.future}) if t.get("spot") and self.big_enough(t)]
+
+    def futures_info(self, m: Market) -> dict:
+        """Names for the chart dropdown: near and next month futures, days left on the near one."""
+        def month(sym):
+            name = (sym or "").split(":")[-1]
+            return name[-6:-3] if name.endswith("FUT") else ""
+        days = (m.future_expiry - self.clock().date()).days if m.future_expiry else None
+        return {"near": {"symbol": m.future, "month": month(m.future), "days_left": days},
+                "next": {"symbol": m.next_future, "month": month(m.next_future)}}
 
     # ------------------------------------------------------------------ live ticks
     # ------------------------------------------------------------------ order book (open) and traded volume (executed)
@@ -519,14 +562,18 @@ class DeskService:
         sym = self.book_symbol()
         if not sym:
             return None
-        out = {"type": "book", "index": self.view.index, "symbol": sym, "which": self.view.book,
-               "book": self.books.get(sym)}
+        book = self.books.get(sym)
+        if book and sym in self.totals:                  # FYERS' real day totals (the 5-level book has none)
+            book = dict(book, tbq=self.totals[sym][0], tsq=self.totals[sym][1], totals="FYERS")
+        out = {"type": "book", "index": self.view.index, "symbol": sym, "which": self.view.book, "book": book}
         if with_tape:
             out["tape"] = self.tape(sym).ladder()
         return out
 
     def _on_tick(self, symbol: str, q: dict) -> None:
         self.ticks.add(symbol, q)
+        if q.get("tbq") or q.get("tsq"):
+            self.totals[symbol] = (float(q.get("tbq") or 0), float(q.get("tsq") or 0))
         if symbol == self.book_symbol() or symbol in self.tapes:
             try:
                 self.tape(symbol).add(q)
@@ -542,7 +589,7 @@ class DeskService:
             m = self.markets.get(self.view.index)
             spot = self.last_ltp.get(INDEXES[self.view.index].spot)
             t = self.big.on_tick(symbol, q, spot)
-            if t and m:
+            if t and m and self.big_enough(t):
                 self.broadcast({"type": "bigtrade", **t})
         except Exception:
             pass
@@ -574,6 +621,10 @@ class DeskService:
                 return [self.authorize(msg.get("url", "")), self.login_info()]
             except Exception as exc:
                 return [{"type": "result", "op": "authorize", "ok": False, "msg": f"Login failed: {exc}"}]
+        if op == "settings":
+            self.save_settings(msg)
+            with self.lock:
+                return [self.bars(self.view.index)] if self.client is not None else []
         if op == "view":
             with self.lock:
                 for k in ("index", "instrument", "tf", "each_side", "ema1", "ema2", "strike", "book"):

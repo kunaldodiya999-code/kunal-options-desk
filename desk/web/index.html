@@ -31,7 +31,9 @@
       <label><input type="checkbox" data-t="first15"> First 15 min range</label>
       <label><input type="checkbox" data-t="first30"> First 30 min range</label>
       <label><input type="checkbox" data-t="vp_day" checked> Today's volume profile</label>
-      <label><input type="checkbox" data-t="big" checked> Big trades (₹50 L+)</label>
+      <label><input type="checkbox" data-t="big" checked> Big trades</label>
+      <label><input type="checkbox" data-t="book_chart"> Order book on chart</label>
+      <label><input type="checkbox" data-t="tape_chart"> Traded today on chart</label>
       <label><input type="checkbox" data-t="vwap1"> VWAP ±1 deviation</label>
       <label><input type="checkbox" data-t="vwap2"> VWAP ±2 deviation</label>
       <label><input type="checkbox" data-t="bb"> Bollinger Bands (20, 2)</label>
@@ -80,15 +82,6 @@
     <div id="flow" class="chart"></div><div id="flowtip" class="hovercard"></div>
   </section>
 
-  <section class="card" id="cpcard">
-    <div class="head"><b>CALL AND PUT CHARTS</b><span class="sp"></span>Strike
-      <select id="strike"><option value="">ATM (follows the price)</option></select></div>
-    <div class="two"><div class="mini"><div class="legend" id="celeg"></div><div class="optwrap"><div id="cechart" class="chart"></div><canvas id="ceprof" class="optprof"></canvas></div></div>
-      <div class="mini"><div class="legend" id="peleg"></div><div class="optwrap"><div id="pechart" class="chart"></div><canvas id="peprof" class="optprof"></canvas></div></div></div>
-    <p class="muted small">Sky blue = volume profile of today (bright part = the 70% value area, with VAH / POC / VAL). Green / red
-      bars beside it = delta profile (bull minus bear volume at each price, estimated from candle closes). Blue line = the option's VWAP.</p>
-  </section>
-
   <section class="card" id="bookcard">
     <div class="head"><b>ORDER BOOK (OPEN ORDERS) AND TRADED VOLUME (EXECUTED)</b><span class="sp"></span>Instrument
       <select id="booksel"><option value="FUT">Near future</option><option value="NEXT">Next future</option>
@@ -105,6 +98,16 @@
       (aggressive buyers), red = sold at the bid (aggressive sellers); yellow = most traded price (POC), shaded = 70%
       value area. Built from the live trades while the desk runs. The index itself has no order book: the near future
       is shown.</p>
+  </section>
+
+
+  <section class="card" id="cpcard">
+    <div class="head"><b>CALL AND PUT CHARTS</b><span class="sp"></span>Strike
+      <select id="strike"><option value="">ATM (follows the price)</option></select></div>
+    <div class="two"><div class="mini"><div class="legend" id="celeg"></div><div class="optwrap"><div id="cechart" class="chart"></div><canvas id="ceprof" class="optprof"></canvas></div></div>
+      <div class="mini"><div class="legend" id="peleg"></div><div class="optwrap"><div id="pechart" class="chart"></div><canvas id="peprof" class="optprof"></canvas></div></div></div>
+    <p class="muted small">Sky blue = volume profile of today (bright part = the 70% value area, with VAH / POC / VAL). Green / red
+      bars beside it = delta profile (bull minus bear volume at each price, estimated from candle closes). Blue line = the option's VWAP.</p>
   </section>
 
   <section class="card" id="optcard">
@@ -153,7 +156,6 @@
 
 <aside id="right">
   <section class="card"><div class="head"><b>LIVE PRICES</b></div><div id="live" class="kv"></div></section>
-  <section class="card"><div class="head"><b>CALLS VS PUTS</b></div><div id="pricing" class="small"></div></section>
   <section class="card"><div class="head"><b>TRAPPED AND KEY LEVELS</b></div><div id="levels" class="small"></div>
     <p class="muted small">On the chart: ● trapped, ◆ heaviest hedging. Hover a dot for details.</p></section>
   <section class="card"><details><summary><b>INDICATOR SETTINGS</b></summary>
@@ -163,6 +165,7 @@
       <label>OI profile width (px) <input type="number" id="s_pw" min="60" max="400" value="160"></label>
       <label>Show values inside OI bars <input type="checkbox" id="s_pv" checked></label>
       <label>Align strikes to the chart price (basis) <input type="checkbox" id="s_align"></label>
+      <label>Big trade on futures: at least (qty, this index) <input type="number" id="s_bigqty" min="1" step="1"></label>
     </div></details></section>
   <section class="card"><div class="head"><b>WHAT HAPPENED</b></div><div id="log" class="log muted small"></div></section>
   <section class="card muted small">New trade, discipline rules and journal come in phase 3 (paper first).</section>

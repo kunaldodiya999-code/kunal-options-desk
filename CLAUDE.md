@@ -51,6 +51,11 @@
   50-level data in 20 s (BSE etc.). Tape = executed volume per price from live ticks (day volume rise; buy at/above
   previous ask, sell at/below bid, tick rule between), rebuilt from data/ticks on restart. Instrument: near / next
   future (index has no book) or ATM CE / PE (view.book). Websockets do not use the 5,000/day REST budget.
+  Owner 4 Dec (2nd): card right under the charts; Traded today without scrolling; tick-boxes book_chart / tape_chart
+  draw both ladders ON the chart (right of the last candle, 45 empty bars kept; spot chart shifted by the basis);
+  Calls vs Puts box removed from the page; big trades on FUTURES only from settings big_fut_qty (NIFTY 650,
+  SENSEX 600, BANKNIFTY 300, saved in data/settings.json, op "settings"); dropdown shows the contract months and
+  "expires in N d / roll" in the last week; book totals = FYERS day tot_buy_qty / tot_sell_qty from SymbolUpdate.
 - OPTION ARBITRAGE (owner 26 Nov 2026): docs/OPTION_ARBITRAGE.md, package arbitrage/ (core, costs, universe, history,
   report, live), arb_history.py + arbitrage_history.bat (1 year, resumable cache data/arbitrage/cache.sqlite, newest
   first, stops at 90k FYERS calls), arb_live.py + arbitrage_live.bat (market hours, option ASK vs future bid/ask).

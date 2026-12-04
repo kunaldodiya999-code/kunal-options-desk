@@ -72,3 +72,28 @@ def test_demo_desk_sends_the_book_and_the_traded_ladder(tmp_path):
     assert any(o["type"] == "book" for o in out)
     svc.handle({"op": "view", "book": "CE"})
     assert svc.book_symbol().endswith("CE")
+
+
+def test_big_trades_on_futures_use_the_owners_quantity(tmp_path):
+    clock = DemoClock(speed=0)
+    svc = DeskService(folder=tmp_path, client=DemoFyers(clock), master_loader=demo_master(clock), start_feed=False,
+                      clock=clock, port=8890)
+    assert not svc.big_enough({"symbol": "NSE:NIFTY26DECFUT", "qty": 325})          # 5 lots: hidden
+    assert svc.big_enough({"symbol": "NSE:NIFTY26DECFUT", "qty": 650})              # 10 lots: shown
+    assert not svc.big_enough({"symbol": "BSE:SENSEX26DECFUT", "qty": 580})
+    assert svc.big_enough({"symbol": "BSE:SENSEX26DECFUT", "qty": 600})
+    assert not svc.big_enough({"symbol": "NSE:BANKNIFTY26DECFUT", "qty": 270})      # BANKNIFTY is not NIFTY
+    assert svc.big_enough({"symbol": "NSE:NIFTY26D0125800CE", "qty": 65})           # options keep the Rs 50 lakh rule
+    svc.save_settings({"big_fut_qty": {"NIFTY": 1300}})
+    again = DeskService(folder=tmp_path, client=DemoFyers(clock), master_loader=demo_master(clock), start_feed=False,
+                        clock=clock, port=8889)
+    assert not again.big_enough({"symbol": "NSE:NIFTY26DECFUT", "qty": 650})        # setting kept on the PC
+
+
+def test_dropdown_gets_the_contract_months(tmp_path):
+    clock = DemoClock(speed=0)
+    svc = DeskService(folder=tmp_path, client=DemoFyers(clock), master_loader=demo_master(clock), start_feed=False,
+                      clock=clock, port=8888)
+    out = svc.handle({"op": "view", "index": "NIFTY"})
+    fu = next(o for o in out if o["type"] == "bars")["futures"]
+    assert fu["near"]["month"] == "NOV" and fu["next"]["month"] == "DEC" and fu["near"]["days_left"] >= 0

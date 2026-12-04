@@ -112,3 +112,4 @@ table.ladder tr.poc td { background:rgba(255,235,59,.18); } table.ladder tr.va t
 table.ladder tr.now td.px { outline:2px solid var(--blue); outline-offset:-2px; }
 .ratio { display:flex; height:8px; border-radius:4px; overflow:hidden; margin:4px 0; }
 .ratio b { display:block; } .ratio .bb { background:var(--green); } .ratio .ss { background:var(--red); }
+#tapewrap { max-height:none; overflow:visible; }
