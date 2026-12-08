@@ -56,6 +56,13 @@
   Calls vs Puts box removed from the page; big trades on FUTURES only from settings big_fut_qty (NIFTY 650,
   SENSEX 600, BANKNIFTY 300, saved in data/settings.json, op "settings"); dropdown shows the contract months and
   "expires in N d / roll" in the last week; book totals = FYERS day tot_buy_qty / tot_sell_qty from SymbolUpdate.
+- VOLUME SPIKE SCANNER (owner 8 Dec 2026): desk/volscan.py + card "Volume spikes (options)" (under the order book).
+  NIFTY + SENSEX first (BANKNIFTY box), nearest expiry, calls 7 ITM (below ATM) + ATM + 5 OTM, puts mirrored, ladder
+  follows the index. 1-min candles from the LIVE feed (scanner-only symbols: no page ticks, no tick recording), earlier
+  minutes from FYERS ONCE per option (saved data/minutes), 2/3/5 min resampled. Owner's boxes, EMPTY = skipped:
+  volume > x times MA(20) of the candles BEFORE it, > x times avg of previous N, option price Rs from-to, min lots,
+  ignore first N min; at least one volume box. Market cap dropped (owner). List saved data/volscan/<day>.jsonl, rebuilt
+  when boxes change; beep on fresh spikes; OI chg only for the index on the page. Stocks (F&O) = later.
 - OPTION ARBITRAGE (owner 26 Nov 2026): docs/OPTION_ARBITRAGE.md, package arbitrage/ (core, costs, universe, history,
   report, live), arb_history.py + arbitrage_history.bat (1 year, resumable cache data/arbitrage/cache.sqlite, newest
   first, stops at 90k FYERS calls), arb_live.py + arbitrage_live.bat (market hours, option ASK vs future bid/ask).

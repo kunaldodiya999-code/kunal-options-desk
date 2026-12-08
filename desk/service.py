@@ -42,6 +42,7 @@ from desk.bigtrades import BigTrades
 from desk.depth import DepthFeed, Tape, rebuild_tape
 from desk.smc import smc
 from desk.ticks import TickRecorder
+from desk.volscan import VolumeScanner, Watch
 
 WEB = Path(__file__).resolve().parent / "web"
 LIB = Path(__file__).resolve().parents[1] / "static" / "lightweight-charts" / "lightweight-charts.standalone.production.js"
@@ -129,6 +130,12 @@ class DeskService:
         self.status = "waiting for login"
         self._next_bars = 0.0
         self._threads = False
+        self.scanner = VolumeScanner(self.folder / "volscan", clock=self.clock)
+        self._scan_plan_at = 0.0
+        self._scan_minute: Optional[int] = None
+        self._scan_spots: set = set()
+        self._spot_asked: dict = {}
+        self._view_syms: set = set()
 
     @property
     def url(self) -> str:
@@ -571,6 +578,14 @@ class DeskService:
         return out
 
     def _on_tick(self, symbol: str, q: dict) -> None:
+        try:
+            self.scanner.on_tick(symbol, q)
+        except Exception:
+            pass
+        if symbol not in self._view_syms and (symbol in self.scanner.watch or symbol in self._scan_spots):
+            if q.get("ltp"):                               # scanner-only symbol: no page tick, no recording
+                self.last_ltp[symbol] = q["ltp"]
+            return
         self.ticks.add(symbol, q)
         if q.get("tbq") or q.get("tsq"):
             self.totals[symbol] = (float(q.get("tbq") or 0), float(q.get("tsq") or 0))
@@ -594,6 +609,101 @@ class DeskService:
         except Exception:
             pass
         self.broadcast({"type": "tick", "symbol": symbol, "ltp": q.get("ltp"), "rx": q.get("rx")})
+
+    # ------------------------------------------------------------------ volume spike scanner (owner 8 Dec 2026)
+    def _scan_spot(self, index: str, demo: bool) -> Optional[float]:
+        """The index price for the ladder: live price, else today's candle / chain, else one FYERS quote a minute."""
+        spot_sym = INDEXES[index].spot
+        if self.last_ltp.get(spot_sym):
+            return self.last_ltp[spot_sym]
+        m = self.markets.get(index)
+        today = self.clock().date()
+        if demo:
+            rows = self.client.minutes(spot_sym, today, today)
+            return rows[-1].close if rows else None
+        if m and m.idx_min and local(m.idx_min[-1].ts).date() == today:
+            return m.idx_min[-1].close
+        if m and m.series and m.series[-1].spot:
+            return m.series[-1].spot
+        mono = _time.monotonic()
+        if self.limited or Budget.left() <= 300 or mono - self._spot_asked.get(index, -1e9) < 60:
+            return None
+        self._spot_asked[index] = mono
+        q = self.client.quotes([spot_sym]).get(spot_sym)
+        if q and q.get("ltp"):
+            self.last_ltp[spot_sym] = q["ltp"]
+            return q["ltp"]
+        return None
+
+    def _oi_change(self, w: Watch, t0: int, t1: int) -> Optional[float]:
+        """OI change (lots) of that option over the candle, from the chain snapshots (about one a minute, only for
+        the index shown on the page). None when there is no snapshot pair."""
+        m = self.markets.get(w.index)
+        if not m or not m.series:
+            return None
+        a = next((x for x in reversed(m.series) if x.ts <= t0 + 30), None)
+        b = next((x for x in reversed(m.series) if x.ts <= t1 + 30), None)
+        if a is None or b is None or a is b:
+            return None
+        ra, rb = a.row(w.strike), b.row(w.strike)
+        if not ra or not rb:
+            return None
+        la, lb = (ra.call, rb.call) if w.side == "CE" else (ra.put, rb.put)
+        return round(lb.oi - la.oi)
+
+    def scan_step(self) -> None:
+        """Called every half second by the desk loop: ladders every 10 s, earlier minutes for new options (3 at a
+        time, once each), the scan once a minute (2 s after the minute ends)."""
+        if self.client is None:
+            return
+        sc = self.scanner
+        demo = getattr(self.client, "fake_book", None) is not None
+        mono = _time.monotonic()
+        if mono >= self._scan_plan_at:
+            self._scan_plan_at = mono + 10
+            wanted = []
+            for idx in INDEXES:
+                if idx not in sc.settings["indexes"]:
+                    sc.drop_index(idx)
+                    continue
+                try:
+                    with self.lock:
+                        m = self.market(idx)
+                except Exception as exc:
+                    self.note(f"volume scanner {idx}: {str(exc)[:120]}")
+                    continue
+                self._scan_spots.add(INDEXES[idx].spot)
+                wanted.append(INDEXES[idx].spot)
+                spot = self._scan_spot(idx, demo)
+                if spot:
+                    wanted += sc.set_ladder(idx, m.calls, m.puts, spot, m.lot)
+            if self.feed:
+                self.feed.subscribe(wanted)
+        can_rest = demo or (not self.limited and Budget.left() > 300)
+        for sym in sc.missing_history()[:3]:
+            if not can_rest:
+                sc.load(sym, self._load_min(sym))
+                continue
+            try:
+                sc.load(sym, self._fetch_min(sym, 6, []))
+            except DailyLimit:
+                self.limited = True
+                sc.load(sym, self._load_min(sym))
+                break
+            except Exception as exc:
+                if login_problem(exc):
+                    raise
+                sc.load(sym, self._load_min(sym))
+        now = self.clock()
+        minute = int(now.timestamp()) // 60
+        if minute != self._scan_minute and now.second >= 2:
+            self._scan_minute = minute
+            if demo:                                           # pretend market: no live feed, candles from the demo
+                today = now.date()
+                for sym in list(sc.watch):
+                    sc.load(sym, self.client.minutes(sym, today, today))
+            new = sc.scan(now, self._oi_change)
+            self.broadcast(sc.payload(new))
 
     # ------------------------------------------------------------------ link to the page
     def broadcast(self, msg: dict) -> None:
@@ -621,6 +731,11 @@ class DeskService:
                 return [self.authorize(msg.get("url", "")), self.login_info()]
             except Exception as exc:
                 return [{"type": "result", "op": "authorize", "ok": False, "msg": f"Login failed: {exc}"}]
+        if op == "volscan":
+            if isinstance(msg.get("settings"), dict):
+                self.scanner.save_settings(msg["settings"])
+                self._scan_plan_at, self._scan_minute = 0.0, None        # new ladders + rescan of today now
+            return [self.scanner.payload()]
         if op == "settings":
             self.save_settings(msg)
             with self.lock:
@@ -665,6 +780,7 @@ class DeskService:
                     self.status = "problem: " + problems[0]
                     out.append({"type": "status", "status": self.status_text()})
                 self._subscribe()
+                out.append(self.scanner.payload())
                 try:
                     payload = self.book_payload(True)
                     if payload:
@@ -692,6 +808,7 @@ class DeskService:
                ([m.next_future] if m and m.next_future else []) + \
                [s for s in self.atm_symbols(self.view.index) if s]
         book = self.book_symbol()
+        self._view_syms = set(syms) | ({book} if book else set())
         self.feed.subscribe(syms + ([book] if book and book not in syms else []))
         if self.depth and book:
             self.depth.watch([book])
@@ -746,6 +863,14 @@ class DeskService:
                         if Budget.left() > 1500:
                             self.fill_week(idx)
                         self.broadcast(self.analytics(idx))
+                try:
+                    self.scan_step()
+                except DailyLimit:
+                    raise
+                except Exception as exc:
+                    if login_problem(exc):
+                        raise
+                    self.note(f"volume scanner: {str(exc)[:160]}")
                 if not self.limited:
                     self.status = "live"
                 self.broadcast({"type": "status", "status": self.status_text()}) if int(mono) % 15 == 0 else None

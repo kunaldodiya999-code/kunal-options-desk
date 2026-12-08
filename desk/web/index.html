@@ -101,6 +101,46 @@
   </section>
 
 
+  <section class="card" id="vscard">
+    <div class="head"><b>VOLUME SPIKES (OPTIONS)</b><span class="sp"></span><span class="muted" id="vs_meta">waiting...</span></div>
+    <div class="vsform">
+      <div class="vsrow"><span class="tlabel">INDEXES</span>
+        <label><input type="checkbox" class="vs_idx" value="NIFTY"> NIFTY</label>
+        <label><input type="checkbox" class="vs_idx" value="BANKNIFTY"> BANK NIFTY</label>
+        <label><input type="checkbox" class="vs_idx" value="SENSEX"> SENSEX</label>
+        <span class="tlabel" style="margin-left:14px">CANDLES</span>
+        <label><input type="checkbox" class="vs_tf" value="1"> 1 min</label>
+        <label><input type="checkbox" class="vs_tf" value="2"> 2 min</label>
+        <label><input type="checkbox" class="vs_tf" value="3"> 3 min</label>
+        <label><input type="checkbox" class="vs_tf" value="5"> 5 min</label>
+        <span class="tlabel" style="margin-left:14px">STRIKES</span>
+        ITM <input id="vs_itm" class="vsn" type="number" min="0" max="15"> ATM + OTM <input id="vs_otm" class="vsn" type="number" min="0" max="15"></div>
+      <div class="vsrow"><span class="tlabel">VOLUME</span>
+        &gt; <input id="vs_ma_mult" class="vsn" placeholder="off"> times the volume MA <input id="vs_ma_len" class="vsn" type="number" min="1"> candles
+        <span class="vsand">and</span>
+        &gt; <input id="vs_prev_mult" class="vsn" placeholder="off"> times the average of the previous <input id="vs_prev_n" class="vsn" type="number" min="1"> candles</div>
+      <div class="vsrow"><span class="tlabel">ALSO</span>
+        Option price Rs <input id="vs_price_min" class="vsn" placeholder="any"> to <input id="vs_price_max" class="vsn" placeholder="any">
+        <span class="vsand">·</span> at least <input id="vs_min_lots" class="vsn" placeholder="any"> lots
+        <span class="vsand">·</span> ignore the first <input id="vs_skip_min" class="vsn" placeholder="0"> minutes
+        <span class="vsand">·</span> <label><input type="checkbox" id="vs_beep"> Beep</label>
+        <button id="vs_save" class="primary">Apply</button></div>
+    </div>
+    <div class="vsrow"><span class="tlabel">SHOW</span>
+      <select id="vs_f_idx"><option value="">All indexes</option><option>NIFTY</option><option>BANKNIFTY</option><option>SENSEX</option></select>
+      <select id="vs_f_tf"><option value="">All candles</option><option value="1">1 min</option><option value="2">2 min</option><option value="3">3 min</option><option value="5">5 min</option></select>
+      <select id="vs_f_side"><option value="">Calls and puts</option><option value="CE">Calls</option><option value="PE">Puts</option></select>
+      <span class="muted small" id="vs_count"></span></div>
+    <div class="vswrap"><table id="vstable" class="ladder vstable"></table></div>
+    <p class="muted small">A finished candle shows here when it passes <b>every filled box</b>; an empty box is skipped (at least one
+      VOLUME box must be filled). "Times the volume MA" compares with the average of the candles BEFORE it. Watched: the
+      nearest expiry, calls 7 ITM (below ATM) + ATM + 5 OTM and puts the mirror, following the index. Candles come from the
+      live FYERS feed; earlier minutes are asked from FYERS once per option. <b>Chg</b> = premium move inside the candle
+      (up with big volume = buyers in control, down = sellers). <b>OI chg</b> = change of open interest over the candle
+      (only for the index shown above; "-" when not known): volume + OI up = new positions, volume + OI down = positions
+      closing. <b># today</b> = how many spikes this option has had today on that candle size. Information only.</p>
+  </section>
+
   <section class="card" id="cpcard">
     <div class="head"><b>CALL AND PUT CHARTS</b><span class="sp"></span>Strike
       <select id="strike"><option value="">ATM (follows the price)</option></select></div>

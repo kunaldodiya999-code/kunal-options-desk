@@ -113,3 +113,11 @@ table.ladder tr.now td.px { outline:2px solid var(--blue); outline-offset:-2px; 
 .ratio { display:flex; height:8px; border-radius:4px; overflow:hidden; margin:4px 0; }
 .ratio b { display:block; } .ratio .bb { background:var(--green); } .ratio .ss { background:var(--red); }
 #tapewrap { max-height:none; overflow:visible; }
+.vsrow { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; margin:5px 0; }
+.vsrow label { display:inline-flex; gap:5px; align-items:center; }
+.vsn { width:62px; padding:3px 6px; }
+.vsand { color:var(--muted); margin:0 4px; }
+.vswrap { max-height:420px; overflow:auto; margin-top:6px; }
+table.vstable td { text-align:right; } table.vstable td.l { text-align:left; }
+table.vstable tr.fresh td { background:rgba(255,183,77,.22); }
+table.vstable td.up { color:var(--green); } table.vstable td.dn { color:var(--red); }

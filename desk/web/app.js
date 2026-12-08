@@ -794,6 +794,60 @@
     }
   }
 
+  // ------------------------------------------------------------------ volume spike scanner (owner 8 Dec 2026)
+  let VS = null, vsFresh = new Set(), vsFormSet = false;
+  const vsBoxes = ["ma_mult", "ma_len", "prev_mult", "prev_n", "price_min", "price_max", "min_lots", "skip_min", "itm", "otm"];
+  function vsFill(st) {
+    vsBoxes.forEach(k => { $("vs_" + k).value = st[k] === null || st[k] === undefined ? "" : st[k]; });
+    document.querySelectorAll(".vs_idx").forEach(cb => cb.checked = (st.indexes || []).includes(cb.value));
+    document.querySelectorAll(".vs_tf").forEach(cb => cb.checked = (st.tfs || []).includes(Number(cb.value)));
+    $("vs_beep").checked = !!st.beep;
+  }
+  function vsBeep() {
+    try {
+      const ac = new (window.AudioContext || window.webkitAudioContext)(), o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.18);
+    } catch (e) { }
+  }
+  function onVolscan(m) {
+    VS = m;
+    if (!vsFormSet) { vsFill(m.settings); vsFormSet = true; }
+    const now = Date.now() / 1000;
+    const recent = (m.new || []).filter(id => { const sp = m.spikes.find(x => x.id === id); return sp && now - sp.t < 60 * (sp.tf + 3); });
+    recent.forEach(id => vsFresh.add(id));
+    if (recent.length && m.settings.beep) vsBeep();
+    if (recent.length) setTimeout(() => { recent.forEach(id => vsFresh.delete(id)); renderVS(); }, 60000);
+    renderVS();
+  }
+  function renderVS() {
+    if (!VS) return;
+    $("vs_meta").textContent = `watching ${VS.watching} options · ${VS.ready} with earlier minutes loaded`;
+    const fi = $("vs_f_idx").value, ft = $("vs_f_tf").value, fs = $("vs_f_side").value;
+    const rows = VS.spikes.filter(x => (!fi || x.index === fi) && (!ft || x.tf === Number(ft)) && (!fs || x.side === fs))
+      .slice().sort((a, b) => (b.t + 60 * b.tf) - (a.t + 60 * a.tf) || b.tf - a.tf);     // newest candle end first
+    $("vs_count").textContent = `${rows.length} spike${rows.length === 1 ? "" : "s"} today`;
+    const head = "<tr><th>Time</th><th>Candle</th><th>Index</th><th>Strike</th><th>Side</th><th>Where</th><th>Lots</th>" +
+      "<th>x MA</th><th>x prev</th><th>Price</th><th>Chg</th><th>Rs traded</th><th>OI chg (lots)</th><th># today</th></tr>";
+    $("vstable").innerHTML = head + (rows.length ? rows.map(x =>
+      `<tr class="${vsFresh.has(x.id) ? "fresh" : ""}"><td class="l">${esc(x.time)}</td><td>${x.tf}m</td><td class="l">${esc(x.index)}</td>` +
+      `<td>${fmt(x.strike, 0)}</td><td class="${x.side === "CE" ? "up" : "dn"}">${x.side}</td><td class="l">${esc(x.place)}</td>` +
+      `<td>${fmt(x.lots, 0)}</td><td>${x.x_ma === null ? "-" : fmt(x.x_ma, 1) + "x"}</td><td>${x.x_prev === null ? "-" : fmt(x.x_prev, 1) + "x"}</td>` +
+      `<td>${fmt(x.close)}</td><td class="${x.chg > 0 ? "up" : x.chg < 0 ? "dn" : ""}">${x.chg > 0 ? "+" : ""}${fmt(x.chg, 1)}%</td>` +
+      `<td>${lk(x.value)}</td><td class="${x.oi_chg > 0 ? "up" : x.oi_chg < 0 ? "dn" : ""}">${x.oi_chg === null ? "-" : sg(x.oi_chg)}</td><td>${x.count}</td></tr>`
+    ).join("") : `<tr><td class="l" colspan="14">No spike yet today with these boxes.</td></tr>`);
+  }
+  ["vs_f_idx", "vs_f_tf", "vs_f_side"].forEach(id => { $(id).onchange = renderVS; });
+  $("vs_save").onclick = () => {
+    const st = {};
+    vsBoxes.forEach(k => { st[k] = $("vs_" + k).value.trim(); });
+    st.indexes = [...document.querySelectorAll(".vs_idx")].filter(cb => cb.checked).map(cb => cb.value);
+    st.tfs = [...document.querySelectorAll(".vs_tf")].filter(cb => cb.checked).map(cb => Number(cb.value));
+    st.beep = $("vs_beep").checked;
+    if (!st.ma_mult && !st.prev_mult) { alert("Fill at least one VOLUME box (times the MA, or times the previous candles)."); return; }
+    vsFormSet = false;
+    send({ op: "volscan", settings: st });
+  };
+
   // ------------------------------------------------------------------ link to the desk program
   const send = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
   const sendView = () => { store.set("view2", view); send(Object.assign({ op: "view" }, view)); };
@@ -806,6 +860,7 @@
       if (m.type === "tick") onTick(m);
       else if (m.type === "bars") { if (m.index === view.index) renderBars(m); }
       else if (m.type === "bigtrade") onBig(m);
+      else if (m.type === "volscan") onVolscan(m);
       else if (m.type === "book") { if (m.index === view.index) renderBook(m); }
       else if (m.type === "analytics") { if (m.index === view.index) { renderAnalytics(m); $("status").textContent = "live · FYERS"; } }
       else if (m.type === "login") login(m);

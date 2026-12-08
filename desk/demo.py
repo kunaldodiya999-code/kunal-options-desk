@@ -78,6 +78,8 @@ class DemoFyers:
                         o, c = o + 140, c + 140
                     hi, lo = max(o, c) * 1.0004, min(o, c) * 0.9996
                     vol = 0 if symbol.endswith("INDEX") else 4000 + (ts // 60 % 13) * 900
+                    if symbol[-2:] in ("CE", "PE") and (ts // 60 + int(symbol[-7:-2]) // 50) % 47 == 0:
+                        vol *= 9                                   # a pretend volume spike now and then
                     out.append(Candle(ts, o, hi, lo, c, vol))
             d += timedelta(days=1)
         return out
